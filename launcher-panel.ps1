@@ -9,7 +9,8 @@ $modeFile = Join-Path $LarpRoot 'launcher-mode.txt'
 $launch = Join-Path $LarpRoot 'bin\launch.ps1'
 $controls = Join-Path $LarpRoot 'controls.ini'
 $log = Join-Path $LarpRoot 'logs\play.log'
-$saves = Join-Path $LarpRoot 'data\7952987A\saves'
+$saveProfile = Join-Path $LarpRoot 'data\7952987A'
+$saves = Join-Path $saveProfile 'saves'
 $windowsPowerShell = Join-Path $PSHOME 'powershell.exe'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 
@@ -76,14 +77,23 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
         <Border Background="#202629" BorderBrush="#353E41" BorderThickness="1" CornerRadius="12" Margin="0,0,14,0" Padding="16,15,10,10">
           <TabControl Background="Transparent" BorderThickness="0" Padding="0" Margin="0">
             <TabItem Header="快速启动">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
               <StackPanel Margin="0,24,17,0">
                 <TextBlock Text="自动匹配画质" FontSize="24" FontWeight="Bold"/>
                 <TextBlock Text="按显卡和内存容量搭配画质与流送设置，直接进入游戏。" Style="{StaticResource Muted}" FontSize="14" Margin="0,7,0,17"/>
                 <CheckBox x:Name="UseAuto" IsChecked="True" Foreground="#D3F9E7" FontSize="14" Content="一键启动时使用自动搭配"/>
                 <TextBlock Text="想自行调整，可在「画面」或「内存与显存」里修改并保存。" Style="{StaticResource Muted}" Margin="18,9,0,0"/>
-                <Border Height="1" Background="#384446" Margin="0,22,0,14"/>
-                <TextBlock Text="F5 修改器    ·    F9 帧率    ·    F10 设置    ·    M 地图" Style="{StaticResource Muted}"/>
+                <Border Height="1" Background="#384446" Margin="0,17,0,12"/>
+                <TextBlock Text="游戏存档" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SaveStatus" Text="正在查找已有进度…" Style="{StaticResource Muted}" Margin="0,6,0,9"/>
+                <UniformGrid Columns="3">
+                  <Button x:Name="DetectSaves" Content="自动识别" Style="{StaticResource Action}" Margin="0,0,6,0"/>
+                  <Button x:Name="AutoImportSave" Content="自动导入" Style="{StaticResource Action}" Margin="0,0,6,0"/>
+                  <Button x:Name="ManualImportSave" Content="手动导入" Style="{StaticResource Action}"/>
+                </UniformGrid>
+                <TextBlock Text="F5 修改器    ·    F9 帧率    ·    F10 设置    ·    M 地图" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
               </StackPanel>
+              </ScrollViewer>
             </TabItem>
             <TabItem Header="画面">
               <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
@@ -372,12 +382,13 @@ function Find-ThisLarpGame {
     return $matches[0]
 }
 
-function Get-ManualSaveVersions {
+function Get-StorySaveVersions([string]$SaveDirectory, [switch]$ManualOnly) {
     $result = @{}
-    if (-not (Test-Path -LiteralPath $saves -PathType Container)) { return $result }
-    foreach ($manifest in Get-ChildItem -LiteralPath $saves -Recurse -File -Filter manifest -ErrorAction SilentlyContinue) {
+    if (-not (Test-Path -LiteralPath $SaveDirectory -PathType Container)) { return $result }
+    foreach ($manifest in Get-ChildItem -LiteralPath $SaveDirectory -Recurse -Depth 4 -File -Filter manifest -ErrorAction SilentlyContinue) {
         $slot = $manifest.Directory.Parent.Name
-        if ($slot -notmatch '^SARC00(?:0[0-9]|1[0-4])~[0-9a-f]+$' -or $manifest.Directory.Name -notmatch '^v[0-9]+$') { continue }
+        if ($slot -notmatch '^SARC00(?:0[0-9]|1[0-5])~[0-9a-f]+$' -or $manifest.Directory.Name -notmatch '^v[0-9]+$') { continue }
+        if ($ManualOnly -and $slot.StartsWith('SARC0015', [StringComparison]::OrdinalIgnoreCase)) { continue }
         try {
             $contents = [IO.File]::ReadAllText($manifest.FullName)
             if (-not $contents.Contains('Save Game Data') -or -not $contents.Contains('Save Game Header')) { continue }
@@ -390,9 +401,163 @@ function Get-ManualSaveVersions {
                 Signature = '{0}:{1}:{2}:{3}:{4}' -f $manifest.LastWriteTimeUtc.Ticks,$body.LastWriteTimeUtc.Ticks,$body.Length,$head.LastWriteTimeUtc.Ticks,$head.Length
             }
         } catch [System.IO.IOException] { continue }
+          catch [System.UnauthorizedAccessException] { continue }
           catch [System.Management.Automation.ItemNotFoundException] { continue }
     }
     return $result
+}
+
+function Get-ManualSaveVersions {
+    return (Get-StorySaveVersions $saves -ManualOnly)
+}
+
+function Get-SaveProfile([string]$ProfilePath) {
+    if (-not $ProfilePath -or -not [IO.Directory]::Exists($ProfilePath)) { return }
+    $versions = Get-StorySaveVersions (Join-Path $ProfilePath 'saves')
+    if ($versions.Count -eq 0) { return }
+    $latest = $versions.Values | Sort-Object Stamp -Descending | Select-Object -First 1
+    return [pscustomobject]@{
+        Path = [IO.Path]::GetFullPath($ProfilePath)
+        Latest = $latest.Stamp
+        Slots = @($versions.Values | Select-Object -ExpandProperty Slot -Unique).Count
+    }
+}
+
+function Find-SaveProfiles {
+    $roots = @($LarpRoot, (Split-Path -Parent $LarpRoot))
+    $gameFile = Join-Path $LarpRoot 'game-dir.txt'
+    if ([IO.File]::Exists($gameFile)) {
+        $gameFolder = ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim()
+        if ([IO.Directory]::Exists($gameFolder)) { $roots += $gameFolder }
+    }
+    $roots += [Environment]::GetFolderPath('DesktopDirectory')
+    $roots += [Environment]::GetFolderPath('MyDocuments')
+    $roots += Join-Path $env:USERPROFILE 'Downloads'
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne [IO.DriveType]::Fixed -or -not $drive.IsReady) { continue }
+        $roots += $drive.RootDirectory.FullName
+        $roots += Join-Path $drive.RootDirectory.FullName 'Games'
+    }
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $paths = foreach ($launcher in 'larp','darner','victory','foxhound','AmericasLauncher','CNF') {
+        Join-Path $local "$launcher\data\7952987A"
+    }
+    if ($env:LARP_DATA_DIR -and [IO.Directory]::Exists($env:LARP_DATA_DIR)) {
+        $paths += Join-Path $env:LARP_DATA_DIR '7952987A'
+    }
+    foreach ($root in $roots | Where-Object { $_ } | Select-Object -Unique) {
+        $paths += Join-Path $root 'data\7952987A'
+        foreach ($folder in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+            if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($folder.Name -notmatch '(?i)larp|darner|victory|foxhound|americas|cnf|gta[ _-]*(6|vi)|启动器|存档') { continue }
+            $paths += Join-Path $folder.FullName 'data\7952987A'
+            $paths += Join-Path $folder.FullName 'Larp\data\7952987A'
+            $paths += Join-Path $folder.FullName '7952987A'
+            $paths += $folder.FullName
+        }
+    }
+    foreach ($path in $paths | Select-Object -Unique) { Get-SaveProfile $path }
+}
+
+function Read-SaveStatus {
+    $current = Get-SaveProfile $saveProfile
+    $others = @(Find-SaveProfiles | Where-Object Path -ne $saveProfile | Sort-Object Latest -Descending)
+    $date = 'yyyy-MM-dd HH:mm'
+    if ($current) {
+        $message = "当前有 $($current.Slots) 个存档，最近 $($current.Latest.ToLocalTime().ToString($date))。进游戏选「继续」。"
+    } elseif ($others.Count) {
+        $message = "找到旧存档，最近 $($others[0].Latest.ToLocalTime().ToString($date))。点「自动导入」即可接着玩。"
+    } else {
+        $message = '常用位置未发现可识别的存档。有旧存档时可点「手动导入」选择文件夹。'
+    }
+    $window.FindName('SaveStatus').Text = $message
+    $window.FindName('AutoImportSave').IsEnabled = $others.Count -gt 0
+    return $others
+}
+
+function Select-SaveProfile {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = [Windows.Forms.FolderBrowserDialog]::new()
+    $dialog.Description = '选择旧启动器、7952987A 或 saves 文件夹'
+    $dialog.ShowNewFolderButton = $false
+    try {
+        if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return }
+        $folder = $dialog.SelectedPath
+    } finally { $dialog.Dispose() }
+    if ((Split-Path -Leaf $folder) -eq 'saves') { $folder = Split-Path -Parent $folder }
+    foreach ($candidate in $folder, (Join-Path $folder '7952987A'), (Join-Path $folder 'data\7952987A'), (Join-Path $folder 'Larp\data\7952987A')) {
+        $profile = Get-SaveProfile $candidate
+        if ($profile) { return $profile }
+    }
+    throw '这个文件夹里没有识别到完整的剧情存档。请选择原启动器或它的 7952987A 文件夹。'
+}
+
+function Assert-SaveImportReady {
+    if (($session.LaunchProcess -and -not $session.LaunchProcess.HasExited) -or
+        (Get-Process -Name larp,darner,victory,foxhound,AmericasLauncher,game_scarlett_master -ErrorAction SilentlyContinue)) {
+        throw '请先关闭正在运行的游戏，再导入存档。'
+    }
+}
+
+function Copy-SaveTree([string]$Source, [string]$Target) {
+    $directory = Get-Item -LiteralPath $Source -Force
+    if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '存档文件夹含有链接，已停止导入。' }
+    [void][IO.Directory]::CreateDirectory($Target)
+    foreach ($entry in Get-ChildItem -LiteralPath $Source -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '存档文件夹含有链接，已停止导入。' }
+        $destination = Join-Path $Target $entry.Name
+        if ($entry.PSIsContainer) { Copy-SaveTree $entry.FullName $destination }
+        else { [IO.File]::Copy($entry.FullName, $destination) }
+    }
+}
+
+function Copy-SaveProfile([string]$Source) {
+    Assert-SaveImportReady
+    $token = [guid]::NewGuid().ToString('N')
+    $stage = Join-Path $saveProfile "import-$token"
+    $backup = Join-Path $saveProfile ("backup-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'),$token.Substring(0,8))
+    $folders = @('saves')
+    if ([IO.Directory]::Exists((Join-Path $Source 'storage'))) { $folders += 'storage' }
+    foreach ($name in $folders) { Copy-SaveTree (Join-Path $Source $name) (Join-Path $stage $name) }
+    if (-not (Get-SaveProfile $stage)) { throw '复制后的存档校验失败，当前进度未改动。' }
+    Assert-SaveImportReady
+    $backedUp = @()
+    $installed = @()
+    try {
+        foreach ($name in $folders) {
+            $target = Join-Path $saveProfile $name
+            if ([IO.Directory]::Exists($target)) {
+                [void][IO.Directory]::CreateDirectory($backup)
+                [IO.Directory]::Move($target, (Join-Path $backup $name))
+                $backedUp += $name
+            }
+            [IO.Directory]::Move((Join-Path $stage $name), $target)
+            $installed += $name
+        }
+    } catch {
+        $failure = $_
+        foreach ($name in $installed) {
+            [IO.Directory]::Move((Join-Path $saveProfile $name), (Join-Path $stage $name))
+        }
+        foreach ($name in $backedUp) {
+            [IO.Directory]::Move((Join-Path $backup $name), (Join-Path $saveProfile $name))
+        }
+        throw $failure
+    }
+    [IO.Directory]::Delete($stage)
+    if ($backedUp.Count) { return $backup }
+}
+
+function Import-SaveProfile($Profile) {
+    if (-not $Profile) { return }
+    if ($Profile.Path -eq $saveProfile) { throw '这个存档已经在当前启动器中，进游戏选「继续」即可。' }
+    Assert-SaveImportReady
+    $message = "从以下位置导入 $($Profile.Slots) 个存档？`n$($Profile.Path)`n`n最近保存 $($Profile.Latest.ToLocalTime().ToString('yyyy-MM-dd HH:mm'))。现有文件会先备份。"
+    if ([Windows.MessageBox]::Show($window, $message, '导入游戏存档', 'YesNo', 'Question', 'No') -ne 'Yes') { return }
+    $backup = Copy-SaveProfile $Profile.Path
+    [void](Read-SaveStatus)
+    $status.Text = if ($backup) { '导入完成，旧进度已备份。启动游戏后选择「继续」。' }
+                   else { '导入完成。启动游戏后选择「继续」。' }
 }
 
 function Reset-SaveWatch {
@@ -531,7 +696,14 @@ $window.FindName('OpenRoot').Add_Click({ Invoke-PanelAction { Open-PanelPath $La
 $window.FindName('OpenSaves').Add_Click({ Invoke-PanelAction { Open-PanelPath $saves '存档目录' } })
 $window.FindName('OpenControls').Add_Click({ Invoke-PanelAction { Start-Process notepad.exe -ArgumentList ('"' + $controls + '"') } })
 $window.FindName('OpenLog').Add_Click({ Invoke-PanelAction { Open-PanelPath $log '游戏日志' } })
-$window.FindName('Reload').Add_Click({ Invoke-PanelAction { Read-PictureSettings; Read-ResourceSummary } })
+$window.FindName('Reload').Add_Click({ Invoke-PanelAction { [void](Read-SaveStatus); Read-PictureSettings; Read-ResourceSummary } })
+$window.FindName('DetectSaves').Add_Click({ Invoke-PanelAction { [void](Read-SaveStatus) } })
+$window.FindName('AutoImportSave').Add_Click({ Invoke-PanelAction {
+    $latest = Read-SaveStatus | Select-Object -First 1
+    if (-not $latest) { throw '没有找到可导入的旧存档，可使用「手动导入」。' }
+    Import-SaveProfile $latest
+} })
+$window.FindName('ManualImportSave').Add_Click({ Invoke-PanelAction { Import-SaveProfile (Select-SaveProfile) } })
 $window.FindName('AutoPreset').Add_Click({ Invoke-PanelAction { Read-HardwareMatch } })
 $window.FindName('ManualPreset').Add_Click({ Invoke-PanelAction {
     Apply-HardwarePreset $vramPreset.SelectedItem.Tag $ramPreset.SelectedItem.Tag
@@ -582,6 +754,8 @@ if (Test-Path -LiteralPath $buildFile) {
     if ($build -match 'v([0-9]+(?:\.[0-9]+){2}(?:-[a-z]+\.[0-9]+)?)') { $window.FindName('Version').Text = "v$($Matches[1])  ·  Windows NVIDIA  ·  Series S" }
 }
 if ($Check) {
+    [void](Read-SaveStatus)
+    Write-Output $window.FindName('SaveStatus').Text
     Read-PictureSettings
     Read-ResourceSummary
     Read-HardwareMatch
@@ -608,6 +782,7 @@ Invoke-PanelAction { Read-PictureSettings; Read-ResourceSummary }
 $window.Add_ContentRendered({
     if ($session.DetectionStarted) { return }
     $session.DetectionStarted = $true
+    Invoke-PanelAction { [void](Read-SaveStatus) }
     try { Read-HardwareMatch } catch { $hardwareLine.Text = $_.Exception.Message }
 })
 [void]$window.ShowDialog()
