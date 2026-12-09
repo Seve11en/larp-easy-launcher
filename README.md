@@ -5,7 +5,7 @@
 ## 项目来源
 
 - **上游启动器**来自 LarpCity 的 [官方 1.3.0-rc.1 Windows NVIDIA 发布](https://github.com/larpcity/larp/releases/tag/v1.3.0-rc.1)，对应提交 `a6a5cf9279acb4074f829c5f505d0dfc183cb930`。LARP 的许可证和说明见[上游仓库](https://github.com/larpcity/larp)。
-- **这个项目**提供独立的中文 PowerShell/WPF 面板、无控制台 Windows 入口，以及从维护者的 LARP 1.2.4 原样迁移的 `controls.ini`。
+- **这个项目**提供独立的中文 PowerShell/WPF 面板、无控制台 Windows 入口，以及基于维护者 LARP 1.2.4 配置调整的 `controls.ini`。
 - **存档识别**依据 Xbox 剧情存档的手动槽编号 `SARC0000`–`SARC0014`。参见 [GTA VI 存档格式说明](https://github.com/Cuebert/gta6-save-editor)。
 - **F5** 是可选的 Kerosene 修改器快捷键。安装和键位说明见 [Kerosene 原始项目](https://github.com/ACDevkit/Kerosene)。实际快捷键由你安装的修改器决定。
 
@@ -21,18 +21,18 @@
 
 ## 键鼠配置
 
-以下是随包附带的 1.2.4 原始配置，未对其中的绑定做二次调整：
+以下是随包附带的 1.2.4 自定义键位。v1.0.1 已把跳跃改为空格、装弹改为 R。
 
 | 操作 | 键位 |
 |---|---|
 | 移动 | W／A／S／D |
 | 上下车 | E |
 | 地图快捷键 | M／V（通过 `View` 绑定） |
-| 冲刺或确认 | 空格／Enter |
-| 跳跃 | R／F |
-| 装弹或返回 | C／Backspace |
+| 冲刺／确认 | 左 Shift／Enter |
+| 跳跃 | 空格 |
+| 装弹／返回 | R／C 或 Backspace |
 | 互动 | → |
-| 武器轮盘／掩体／蹲伏 | Tab／Q／左 Shift |
+| 武器轮盘／掩体／蹲伏 | Tab／Q／Ctrl |
 | 瞄准／射击 | 鼠标右键／左键 |
 | 暂停／帧率面板／设置 | Esc／F9／F10 |
 
