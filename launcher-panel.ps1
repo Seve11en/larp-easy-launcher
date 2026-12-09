@@ -249,15 +249,31 @@ function Resolve-GameDirectory([string]$Candidate) {
         $path = $Candidate.Trim().Trim('"')
         if (-not [IO.Path]::IsPathRooted($path)) { return }
         $folder = [IO.Path]::GetFullPath($path)
-        $exe = New-Object IO.FileInfo (Join-Path $folder $gameExeName)
-        if ($exe.Exists -and $exe.Length -gt 0) { return $exe.Directory.FullName }
+        if ([IO.Path]::GetFileName($folder) -ieq $gameExeName) { $folder = [IO.Path]::GetDirectoryName($folder) }
+        $exe = Join-Path $folder $gameExeName
+        if (-not [IO.File]::Exists($exe)) { return }
+        foreach ($archive in 'common.rpf','data.rpf') {
+            $file = [IO.FileInfo]::new((Join-Path $folder $archive))
+            if (-not $file.Exists -or $file.Length -le 0) { return }
+        }
+        $stream = [IO.File]::OpenRead($exe)
+        try {
+            if ($stream.Length -lt 70) { return }
+            $reader = [IO.BinaryReader]::new($stream)
+            if ($reader.ReadUInt16() -ne 0x5A4D) { return }
+            $stream.Position = 60
+            $header = $reader.ReadInt32()
+            if ($header -lt 64 -or $header -gt ($stream.Length - 6)) { return }
+            $stream.Position = $header
+            if ($reader.ReadUInt32() -eq 0x4550 -and $reader.ReadUInt16() -eq 0x8664) { return $folder }
+        } finally { $stream.Dispose() }
     } catch [System.IO.IOException] { }
       catch [System.UnauthorizedAccessException] { }
       catch [System.ArgumentException] { }
       catch [System.NotSupportedException] { }
 }
 
-function Find-GamesUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
+function Get-SearchDirectories([string[]]$Roots, [int]$Depth, [int]$Limit) {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $queue = [Collections.Generic.Queue[object]]::new()
     foreach ($root in $Roots) {
@@ -265,40 +281,41 @@ function Find-GamesUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
             $queue.Enqueue(@{ Path=$root; Depth=0 })
         }
     }
-    $found = @()
-    $foundDepth = $Depth
     for ($checked = 0; $queue.Count -and $checked -lt $Limit; $checked++) {
         $entry = $queue.Dequeue()
-        if ($entry.Depth -gt $foundDepth) { break }
-        $match = Resolve-GameDirectory $entry.Path
-        if ($match) {
-            $found += $match
-            $foundDepth = $entry.Depth
-        }
-        if ($entry.Depth -ge $foundDepth) { continue }
+        $entry
+        if ($entry.Depth -ge $Depth) { continue }
         foreach ($child in Get-ChildItem -LiteralPath $entry.Path -Directory -ErrorAction SilentlyContinue) {
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($child.Name -in 'cache','shaders','pipelines','logs','mods','.git','node_modules') { continue }
+            if ($child.Name -in 'cache','shaders','pipelines','logs','mods','.git','node_modules','Windows','Program Files','Program Files (x86)','ProgramData','Users','System Volume Information') { continue }
+            if ($child.Name -match '^(?i)saves($|-)|^storage$|^temp$') { continue }
             if ($seen.Add($child.FullName)) {
                 $queue.Enqueue(@{ Path=$child.FullName; Depth=($entry.Depth+1) })
             }
         }
     }
-    return $found
 }
 
-function Get-GameSearchRoots {
+function Find-GamesUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
+    $matchDepth = $Depth
+    foreach ($entry in Get-SearchDirectories $Roots $Depth $Limit) {
+        if ($entry.Depth -gt $matchDepth) { break }
+        $match = Resolve-GameDirectory $entry.Path
+        if ($match) { $match; $matchDepth = $entry.Depth }
+    }
+}
+
+function Get-LibrarySearchRoots {
     [Environment]::GetFolderPath('DesktopDirectory')
     [Environment]::GetFolderPath('MyDocuments')
     Join-Path $env:USERPROFILE 'Downloads'
     foreach ($drive in [IO.DriveInfo]::GetDrives()) {
         if ($drive.DriveType -ne [IO.DriveType]::Fixed -or -not $drive.IsReady) { continue }
         $root = $drive.RootDirectory.FullName
-        $direct = Resolve-GameDirectory $root
-        if ($direct) { $direct }
+        $root
         foreach ($folder in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
             if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($folder.Name -match '(?i)xbox|gta[ _.-]*(6|vi)|rockstar|americas|games?|downloads?|游戏|下载') {
+            if ($folder.Name -match '(?i)xbox|gta[ _.-]*(6|vi)|rockstar|americas|games?|downloads?|larp|darner|victory|游戏|下载|存档|启动器|备份') {
                 $folder.FullName
             }
         }
@@ -317,7 +334,7 @@ function Find-GameDirectory {
     }
     $nearby = @(Find-GamesUnder @($LarpRoot,$parent) 2 180 | Select-Object -Unique)
     if ($nearby.Count) { return $nearby }
-    Find-GamesUnder @(Get-GameSearchRoots) 5 850 | Select-Object -Unique
+    Find-GamesUnder @(Get-LibrarySearchRoots) 6 1400 | Select-Object -Unique
 }
 
 function Set-GameDirectory([string]$Directory) {
@@ -348,14 +365,10 @@ function Update-GameDirectory([switch]$ReadOnly) {
 }
 
 function Select-GameDirectory {
-    $dialog = [Microsoft.Win32.OpenFileDialog]::new()
-    $dialog.Title = '选择游戏本体 game_scarlett_master.exe'
-    $dialog.Filter = '游戏启动文件 (game_scarlett_master.exe)|game_scarlett_master.exe'
-    $dialog.FileName = $gameExeName
-    if ($dialog.ShowDialog($window) -ne $true) { return }
-    if ([IO.Path]::GetFileName($dialog.FileName) -ine $gameExeName) { throw "请选择 $gameExeName。" }
-    $directory = Resolve-GameDirectory ([IO.Path]::GetDirectoryName($dialog.FileName))
-    if (-not $directory) { throw "找不到有效的 $gameExeName。" }
+    $selected = Select-PanelFolder '选择包含 game_scarlett_master.exe、common.rpf 和 data.rpf 的游戏文件夹'
+    if (-not $selected) { return }
+    $directory = Resolve-GameDirectory $selected
+    if (-not $directory) { throw '这个文件夹没有通过游戏文件检查。请选择同时包含 game_scarlett_master.exe、common.rpf 和 data.rpf 的目录。' }
     Set-GameDirectory $directory
     [void](Update-GameDirectory)
     [void](Read-SaveStatus)
@@ -514,11 +527,11 @@ function Find-ThisLarpGame {
 
 function Get-StorySaveVersions([string]$SaveDirectory, [switch]$ManualOnly) {
     $result = @{}
-    if (-not (Test-Path -LiteralPath $SaveDirectory -PathType Container)) { return $result }
-    foreach ($manifest in Get-ChildItem -LiteralPath $SaveDirectory -Recurse -Depth 4 -File -Filter manifest -ErrorAction SilentlyContinue) {
+    if (-not [IO.Directory]::Exists($SaveDirectory)) { return $result }
+    foreach ($manifest in Get-ChildItem -LiteralPath $SaveDirectory -Recurse -Depth 4 -File -Force -Filter manifest -ErrorAction SilentlyContinue) {
         $slot = $manifest.Directory.Parent.Name
-        if ($slot -notmatch '^SARC00(?:0[0-9]|1[0-5])~[0-9a-f]+$' -or $manifest.Directory.Name -notmatch '^v[0-9]+$') { continue }
-        if ($ManualOnly -and $slot.StartsWith('SARC0015', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($slot -notmatch '^SARC[0-9]{4}~[0-9a-f]+$' -or $manifest.Directory.Name -notmatch '^v[0-9]+$') { continue }
+        if ($ManualOnly -and $slot -notmatch '^SARC00(?:0[0-9]|1[0-4])~') { continue }
         try {
             $contents = [IO.File]::ReadAllText($manifest.FullName)
             if (-not $contents.Contains('Save Game Data') -or -not $contents.Contains('Save Game Header')) { continue }
@@ -541,13 +554,18 @@ function Get-ManualSaveVersions {
     return (Get-StorySaveVersions $saves -ManualOnly)
 }
 
-function Get-SaveProfile([string]$ProfilePath) {
+function Get-SaveProfile([string]$ProfilePath, [string]$SaveDirectory) {
     if (-not $ProfilePath -or -not [IO.Directory]::Exists($ProfilePath)) { return }
-    $versions = Get-StorySaveVersions (Join-Path $ProfilePath 'saves')
+    $standard = Join-Path $ProfilePath 'saves'
+    if (-not $SaveDirectory) { $SaveDirectory = $standard }
+    $versions = Get-StorySaveVersions $SaveDirectory
     if ($versions.Count -eq 0) { return }
     $latest = $versions.Values | Sort-Object Stamp -Descending | Select-Object -First 1
+    $sourceStorage = if ($SaveDirectory -eq $standard) { Join-Path $ProfilePath 'storage' }
     return [pscustomobject]@{
         Path = [IO.Path]::GetFullPath($ProfilePath)
+        SaveDirectory = [IO.Path]::GetFullPath($SaveDirectory)
+        StorageDirectory = $sourceStorage
         Latest = $latest.Stamp
         Slots = @($versions.Values | Select-Object -ExpandProperty Slot -Unique).Count
     }
@@ -559,41 +577,41 @@ function Find-SaveProfiles {
         $gameFolder = ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim()
         if ([IO.Directory]::Exists($gameFolder)) { $roots += $gameFolder }
     }
-    $roots += [Environment]::GetFolderPath('DesktopDirectory')
-    $roots += [Environment]::GetFolderPath('MyDocuments')
-    $roots += Join-Path $env:USERPROFILE 'Downloads'
-    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
-        if ($drive.DriveType -ne [IO.DriveType]::Fixed -or -not $drive.IsReady) { continue }
-        $roots += $drive.RootDirectory.FullName
-        $roots += Join-Path $drive.RootDirectory.FullName 'Games'
-    }
     $local = [Environment]::GetFolderPath('LocalApplicationData')
-    $paths = foreach ($launcher in 'larp','darner','victory','foxhound','AmericasLauncher','CNF') {
-        Join-Path $local "$launcher\data\7952987A"
+    foreach ($launcher in 'larp','darner','victory','foxhound','AmericasLauncher','CNF') {
+        $roots += Join-Path $local $launcher
     }
-    if ($env:LARP_DATA_DIR -and [IO.Directory]::Exists($env:LARP_DATA_DIR)) {
-        $paths += Join-Path $env:LARP_DATA_DIR '7952987A'
+    foreach ($customRoot in $env:LARP_DATA_DIR,$env:DARNER_DATA_DIR,$env:DARNER_HOME) {
+        if ($customRoot) { $roots += $customRoot }
     }
-    foreach ($root in $roots | Where-Object { $_ } | Select-Object -Unique) {
-        $paths += Join-Path $root 'data\7952987A'
-        foreach ($folder in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
-            if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($folder.Name -notmatch '(?i)larp|darner|victory|foxhound|americas|cnf|gta[ _-]*(6|vi)|启动器|存档') { continue }
-            $paths += Join-Path $folder.FullName 'data\7952987A'
-            $paths += Join-Path $folder.FullName 'Larp\data\7952987A'
-            $paths += Join-Path $folder.FullName '7952987A'
-            $paths += $folder.FullName
+    $roots += @(Get-LibrarySearchRoots)
+    Find-SaveProfilesUnder $roots 7 1500
+}
+
+function Find-SaveProfilesUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
+    foreach ($entry in Get-SearchDirectories $Roots $Depth $Limit) {
+        $leaf = Split-Path -Leaf $entry.Path
+        if ($leaf -eq 'saves' -or $leaf -like 'saves-before-*') {
+            Get-SaveProfile (Split-Path -Parent $entry.Path) $entry.Path
+            continue
+        }
+        Get-SaveProfile $entry.Path
+        if ($leaf -ne '7952987A' -and -not [IO.Directory]::Exists((Join-Path $entry.Path 'saves'))) { continue }
+        foreach ($backup in Get-ChildItem -LiteralPath $entry.Path -Directory -Filter 'saves-before-*' -ErrorAction SilentlyContinue) {
+            if (-not ($backup.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Get-SaveProfile $entry.Path $backup.FullName
+            }
         }
     }
-    foreach ($path in $paths | Select-Object -Unique) { Get-SaveProfile $path }
 }
 
 function Read-SaveStatus {
     $current = Get-SaveProfile $saveProfile
-    $others = @(Find-SaveProfiles | Where-Object Path -ne $saveProfile | Sort-Object Latest -Descending)
+    $others = @(Find-SaveProfiles | Where-Object SaveDirectory -ne $saves | Sort-Object Latest -Descending)
     $date = 'yyyy-MM-dd HH:mm'
     if ($current) {
         $message = "当前有 $($current.Slots) 个存档，最近 $($current.Latest.ToLocalTime().ToString($date))。进游戏选「继续」。"
+        if ($others.Count) { $message += " 另找到 $($others.Count) 份可导入的存档。" }
     } elseif ($others.Count) {
         $message = "找到旧存档，最近 $($others[0].Latest.ToLocalTime().ToString($date))。点「自动导入」即可接着玩。"
     } else {
@@ -604,21 +622,27 @@ function Read-SaveStatus {
     return $others
 }
 
-function Select-SaveProfile {
+function Select-PanelFolder([string]$Description) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = [Windows.Forms.FolderBrowserDialog]::new()
-    $dialog.Description = '选择旧启动器、7952987A 或 saves 文件夹'
+    $dialog.Description = $Description
     $dialog.ShowNewFolderButton = $false
     try {
         if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return }
-        $folder = $dialog.SelectedPath
+        return $dialog.SelectedPath
     } finally { $dialog.Dispose() }
-    if ((Split-Path -Leaf $folder) -eq 'saves') { $folder = Split-Path -Parent $folder }
-    foreach ($candidate in $folder, (Join-Path $folder '7952987A'), (Join-Path $folder 'data\7952987A'), (Join-Path $folder 'Larp\data\7952987A')) {
-        $profile = Get-SaveProfile $candidate
-        if ($profile) { return $profile }
+}
+
+function Select-SaveProfile {
+    $folder = Select-PanelFolder '选择旧游戏、旧启动器或已解压的存档备份文件夹'
+    if (-not $folder) { return }
+    $profile = Find-SaveProfilesUnder @($folder) 7 1500 |
+        Where-Object SaveDirectory -ne $saves | Sort-Object Latest -Descending | Select-Object -First 1
+    if ($profile) { return $profile }
+    if ((Get-SaveProfile $saveProfile) -and $folder -in $saves,$saveProfile,$LarpRoot) {
+        throw '当前启动器已经有存档，进游戏选「继续」即可。'
     }
-    throw '这个文件夹里没有识别到完整的剧情存档。请选择原启动器或它的 7952987A 文件夹。'
+    throw '未识别到可导入的 Xbox 剧情存档。若备份在压缩包里，请先解压后再选文件夹。'
 }
 
 function Assert-SaveImportReady {
@@ -640,14 +664,17 @@ function Copy-SaveTree([string]$Source, [string]$Target) {
     }
 }
 
-function Copy-SaveProfile([string]$Source) {
+function Copy-SaveProfile($Source) {
     Assert-SaveImportReady
     $token = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $saveProfile "import-$token"
     $backup = Join-Path $saveProfile ("backup-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'),$token.Substring(0,8))
     $folders = @('saves')
-    if ([IO.Directory]::Exists((Join-Path $Source 'storage'))) { $folders += 'storage' }
-    foreach ($name in $folders) { Copy-SaveTree (Join-Path $Source $name) (Join-Path $stage $name) }
+    Copy-SaveTree $Source.SaveDirectory (Join-Path $stage 'saves')
+    if ($Source.StorageDirectory -and [IO.Directory]::Exists($Source.StorageDirectory)) {
+        $folders += 'storage'
+        Copy-SaveTree $Source.StorageDirectory (Join-Path $stage 'storage')
+    }
     if (-not (Get-SaveProfile $stage)) { throw '复制后的存档校验失败，当前进度未改动。' }
     Assert-SaveImportReady
     $backedUp = @()
@@ -679,11 +706,11 @@ function Copy-SaveProfile([string]$Source) {
 
 function Import-SaveProfile($Profile) {
     if (-not $Profile) { return }
-    if ($Profile.Path -eq $saveProfile) { throw '这个存档已经在当前启动器中，进游戏选「继续」即可。' }
+    if ($Profile.SaveDirectory -eq $saves) { throw '这个存档已经在当前启动器中，进游戏选「继续」即可。' }
     Assert-SaveImportReady
-    $message = "从以下位置导入 $($Profile.Slots) 个存档？`n$($Profile.Path)`n`n最近保存 $($Profile.Latest.ToLocalTime().ToString('yyyy-MM-dd HH:mm'))。现有文件会先备份。"
+    $message = "从以下位置导入 $($Profile.Slots) 个存档？`n$($Profile.SaveDirectory)`n`n最近保存 $($Profile.Latest.ToLocalTime().ToString('yyyy-MM-dd HH:mm'))。现有文件会先备份。"
     if ([Windows.MessageBox]::Show($window, $message, '导入游戏存档', 'YesNo', 'Question', 'No') -ne 'Yes') { return }
-    $backup = Copy-SaveProfile $Profile.Path
+    $backup = Copy-SaveProfile $Profile
     [void](Read-SaveStatus)
     $status.Text = if ($backup) { '导入完成，旧进度已备份。启动游戏后选择「继续」。' }
                    else { '导入完成。启动游戏后选择「继续」。' }
