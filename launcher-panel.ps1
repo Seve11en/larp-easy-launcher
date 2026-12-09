@@ -2,247 +2,15 @@
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-if (-not $LarpRoot) { $LarpRoot = Split-Path -Parent $PSScriptRoot }
+$panelScript = $PSCommandPath
+$panelHome = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$larpChoiceFile = Join-Path $panelHome 'larp-install-dir.txt'
+$explicitRoot = [bool]$LarpRoot
+if (-not $LarpRoot) { $LarpRoot = $panelHome }
 $LarpRoot = [IO.Path]::GetFullPath($LarpRoot)
 $gameFile = Join-Path $LarpRoot 'game-dir.txt'
 $gameExeName = 'game_scarlett_master.exe'
-$settings = Join-Path $LarpRoot 'data\7952987A\settings.ini'
-$options = Join-Path $LarpRoot 'options.ini'
-$modeFile = Join-Path $LarpRoot 'launcher-mode.txt'
-$launch = Join-Path $LarpRoot 'bin\launch.ps1'
-$controls = Join-Path $LarpRoot 'controls.ini'
-$log = Join-Path $LarpRoot 'logs\play.log'
-$saveProfile = Join-Path $LarpRoot 'data\7952987A'
-$saves = Join-Path $saveProfile 'saves'
-$windowsPowerShell = Join-Path $PSHOME 'powershell.exe'
-$utf8 = [Text.UTF8Encoding]::new($false, $true)
-
-[xml]$layout = @'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="LARP1.3.0懒人启动器" Width="916" Height="704" MinWidth="820" MinHeight="630"
-        Background="#171A1D" Foreground="#F2F0EB" FontFamily="Microsoft YaHei UI" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
-  <Window.Resources>
-    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#F2F0EB"/></Style>
-    <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="#AEB7BB"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
-    <Style x:Key="Field" TargetType="StackPanel"><Setter Property="Margin" Value="0,0,16,17"/></Style>
-    <Style TargetType="ComboBox">
-      <Setter Property="Margin" Value="0,7,0,0"/><Setter Property="Height" Value="34"/><Setter Property="VerticalContentAlignment" Value="Center"/>
-      <Setter Property="Padding" Value="9,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#15201F"/>
-      <Setter Property="Background" Value="#EDF1ED"/><Setter Property="BorderBrush" Value="#96A69B"/>
-    </Style>
-    <Style x:Key="Action" TargetType="Button">
-      <Setter Property="Background" Value="#2C3335"/><Setter Property="Foreground" Value="#F2F0EB"/>
-      <Setter Property="BorderBrush" Value="#414E4E"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="14,8"/><Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-        <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.82"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#FFFFFF"/></Trigger>
-          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.45"/></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
-    <Style TargetType="TabItem">
-      <Setter Property="Foreground" Value="#AEB7BB"/><Setter Property="FontSize" Value="13"/><Setter Property="Padding" Value="13,9"/>
-      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
-        <Border x:Name="Pill" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="7" Margin="0,0,4,0">
-          <ContentPresenter ContentSource="Header"/>
-        </Border>
-        <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="#303B3B"/></Trigger>
-          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Pill" Property="Background" Value="#354743"/><Setter Property="Foreground" Value="#D3F9E7"/></Trigger>
-        </ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value></Setter>
-    </Style>
-  </Window.Resources>
-  <Grid Background="#171A1D">
-    <Grid Margin="26,24,26,22">
-      <Grid.RowDefinitions><RowDefinition Height="127"/><RowDefinition Height="*"/><RowDefinition Height="59"/></Grid.RowDefinitions>
-      <Border Grid.Row="0" CornerRadius="13" BorderBrush="#45554F" BorderThickness="1" Margin="0,0,0,14">
-        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#263332"/><GradientStop Color="#25433D" Offset="1"/></LinearGradientBrush></Border.Background>
-        <Grid Margin="21,12"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="273"/></Grid.ColumnDefinitions>
-          <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="LARP1.3.0懒人启动器" FontWeight="Bold" FontSize="27"/>
-            <TextBlock x:Name="Version" Text="Windows NVIDIA · Series S" Foreground="#B5D5CA" FontSize="13" Margin="0,7,0,0"/>
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-            <Button x:Name="SaveExit" Content="游戏存档并退出" Height="50" Margin="0,0,8,0" Style="{StaticResource Action}"/>
-            <Button x:Name="Play" Content="一键启动" Width="152" Height="50" FontWeight="Bold" FontSize="18"
-                    Style="{StaticResource Action}" Background="#A7E0C3" BorderBrush="#C0E9D4" Foreground="#142C23"/>
-          </StackPanel>
-        </Grid>
-      </Border>
-      <Grid Grid.Row="1">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="276"/></Grid.ColumnDefinitions>
-        <Border Background="#202629" BorderBrush="#353E41" BorderThickness="1" CornerRadius="12" Margin="0,0,14,0" Padding="16,15,10,10">
-          <TabControl Background="Transparent" BorderThickness="0" Padding="0" Margin="0">
-            <TabItem Header="快速启动">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-              <StackPanel Margin="0,24,17,0">
-                <DockPanel Margin="0,0,0,14" LastChildFill="True">
-                  <Button DockPanel.Dock="Right" x:Name="ChooseGame" Content="选择…" Style="{StaticResource Action}" Margin="6,0,0,0"/>
-                  <Button DockPanel.Dock="Right" x:Name="DetectGame" Content="重新查找" Style="{StaticResource Action}" Margin="8,0,0,0"/>
-                  <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="游戏本体" FontSize="15" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="GamePathStatus" Text="正在查找…" Foreground="#AEB7BB" FontSize="12"
-                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
-                  </StackPanel>
-                </DockPanel>
-                <TextBlock Text="自动匹配画质" FontSize="24" FontWeight="Bold"/>
-                <TextBlock Text="按显卡和内存容量搭配画质与流送设置，直接进入游戏。" Style="{StaticResource Muted}" FontSize="14" Margin="0,7,0,17"/>
-                <CheckBox x:Name="UseAuto" IsChecked="True" Foreground="#D3F9E7" FontSize="14" Content="一键启动时使用自动搭配"/>
-                <TextBlock Text="想自行调整，可在「画面」或「内存与显存」里修改并保存。" Style="{StaticResource Muted}" Margin="18,9,0,0"/>
-                <Border Height="1" Background="#384446" Margin="0,17,0,12"/>
-                <TextBlock Text="游戏存档" FontSize="17" FontWeight="SemiBold"/>
-                <TextBlock x:Name="SaveStatus" Text="正在查找已有进度…" Style="{StaticResource Muted}" Margin="0,6,0,9"/>
-                <UniformGrid Columns="3">
-                  <Button x:Name="DetectSaves" Content="自动识别" Style="{StaticResource Action}" Margin="0,0,6,0"/>
-                  <Button x:Name="AutoImportSave" Content="自动导入" Style="{StaticResource Action}" Margin="0,0,6,0"/>
-                  <Button x:Name="ManualImportSave" Content="手动导入" Style="{StaticResource Action}"/>
-                </UniformGrid>
-                <TextBlock Text="F5 修改器    ·    F9 帧率    ·    F10 设置    ·    M 地图" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
-              </StackPanel>
-              </ScrollViewer>
-            </TabItem>
-            <TabItem Header="画面">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                <StackPanel Margin="0,16,0,0">
-                  <TextBlock Text="常用画质设置" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,13"/>
-                  <UniformGrid Columns="2">
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="输出分辨率"/><ComboBox x:Name="Resolution"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="超分辨率"/><ComboBox x:Name="Upscaler"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="超分档位"/><ComboBox x:Name="ScaleMode"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="帧生成倍率"/><ComboBox x:Name="FrameGen"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="帧生成方式"/><ComboBox x:Name="Generator"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="动态模糊"/><ComboBox x:Name="Blur"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}">
-                      <TextBlock Text="基础帧率上限"/>
-                      <ComboBox x:Name="BaseFrameRate" AutomationProperties.Name="基础帧率上限">
-                        <ComboBoxItem Content="30 FPS（默认）" Tag="30"/><ComboBoxItem Content="40 FPS" Tag="40"/><ComboBoxItem Content="60 FPS" Tag="60"/>
-                      </ComboBox>
-                    </StackPanel>
-                  </UniformGrid>
-                  <TextBlock Text="基础帧率指游戏实际渲染的帧率。修改后下次启动生效。" Style="{StaticResource Muted}" Margin="0,0,15,7"/>
-                </StackPanel>
-              </ScrollViewer>
-            </TabItem>
-            <TabItem Header="内存与显存">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                <StackPanel Margin="0,16,0,0">
-                  <UniformGrid Columns="2">
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理细节"/><ComboBox x:Name="TextureDetail"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理流送质量"/><ComboBox x:Name="TextureQuality"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="头发显存预算"/><ComboBox x:Name="HairBudget"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="CPU 可见显存（NVAPI）"/><ComboBox x:Name="CpuVisibleVram"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="图形管线常驻系统内存"/><ComboBox x:Name="KeepPipelines"/></StackPanel>
-                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理和几何流送池（MB）"/>
-                      <DockPanel Margin="0,7,0,0">
-                        <Button x:Name="SaveBudget" DockPanel.Dock="Right" Content="保存" Style="{StaticResource Action}" Margin="6,0,0,0"/>
-                        <TextBox x:Name="StreamBudget" Height="34" VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.Name="流送池预算"/>
-                      </DockPanel>
-                    </StackPanel>
-                  </UniformGrid>
-                  <TextBlock Text="图形管线常驻建议用于至少 64 GB 内存的电脑。" Style="{StaticResource Muted}" Margin="0,0,16,8"/>
-                </StackPanel>
-              </ScrollViewer>
-            </TabItem>
-            <TabItem Header="文件与日志">
-              <StackPanel Margin="0,17,15,0">
-                <UniformGrid Columns="2">
-                  <Button x:Name="OpenRoot" Content="启动器目录" Style="{StaticResource Action}" Margin="0,0,7,8"/>
-                  <Button x:Name="OpenSaves" Content="存档目录" Style="{StaticResource Action}" Margin="0,0,0,8"/>
-                  <Button x:Name="OpenControls" Content="键鼠配置" Style="{StaticResource Action}" Margin="0,0,7,0"/>
-                  <Button x:Name="OpenLog" Content="最新游戏日志" Style="{StaticResource Action}"/>
-                </UniformGrid>
-                <TextBlock x:Name="LastVram" Style="{StaticResource Muted}" Margin="0,18,0,0"/>
-                <TextBlock x:Name="LastWarmup" Style="{StaticResource Muted}" Margin="0,9,0,0"/>
-              </StackPanel>
-            </TabItem>
-          </TabControl>
-        </Border>
-        <Border Grid.Column="1" Background="#202629" BorderBrush="#353E41" BorderThickness="1" CornerRadius="12" Padding="17,15">
-          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-            <StackPanel>
-              <TextBlock Text="当前电脑" FontWeight="Bold" FontSize="19"/>
-              <TextBlock x:Name="DetectedHardware" Style="{StaticResource Muted}" Text="正在检测电脑配置…" Margin="0,8,0,13"/>
-              <TextBlock x:Name="Cap" Foreground="#A7E0C3" FontSize="12"/>
-              <Border Height="1" Background="#384446" Margin="0,15,0,13"/>
-              <TextBlock Text="硬件档位" FontSize="15" FontWeight="SemiBold"/>
-              <Grid Margin="0,9,0,10">
-                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <StackPanel Margin="0,0,5,0"><TextBlock Text="显存" Style="{StaticResource Muted}"/><ComboBox x:Name="PresetVram" AutomationProperties.Name="显存预设">
-                  <ComboBoxItem Content="6 GB" Tag="6"/><ComboBoxItem Content="8 GB" Tag="8"/><ComboBoxItem Content="12 GB" Tag="12"/>
-                  <ComboBoxItem Content="16 GB" Tag="16"/><ComboBoxItem Content="24 GB" Tag="24"/><ComboBoxItem Content="32 GB" Tag="32"/>
-                </ComboBox></StackPanel>
-                <StackPanel Grid.Column="1" Margin="5,0,0,0"><TextBlock Text="系统内存" Style="{StaticResource Muted}"/><ComboBox x:Name="PresetRam" AutomationProperties.Name="系统内存预设">
-                  <ComboBoxItem Content="12 GB" Tag="12"/><ComboBoxItem Content="16 GB" Tag="16"/><ComboBoxItem Content="32 GB" Tag="32"/><ComboBoxItem Content="64 GB" Tag="64"/>
-                </ComboBox></StackPanel>
-              </Grid>
-              <Button x:Name="ManualPreset" Content="填入所选档位" Style="{StaticResource Action}" Margin="0,0,0,7"/>
-              <Button x:Name="AutoPreset" Content="重新检测电脑" Style="{StaticResource Action}"/>
-            </StackPanel>
-          </ScrollViewer>
-        </Border>
-      </Grid>
-      <Grid Grid.Row="2" Margin="0,12,0,0">
-        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-          <Button x:Name="Reload" Content="重新读取" Style="{StaticResource Action}" Margin="0,0,8,0"/>
-          <Button x:Name="Save" Content="保存手动设置" Style="{StaticResource Action}"/>
-        </StackPanel>
-        <TextBlock x:Name="Status" Margin="0,0,224,0" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
-      </Grid>
-    </Grid>
-  </Grid>
-</Window>
-'@
-
-$reader = [Xml.XmlNodeReader]::new($layout)
-try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Dispose() }
-$fields = [ordered]@{
-    resolution = @{ Name='Resolution'; Choices=[ordered]@{ default='默认'; '3840x2160'='3840 × 2160'; '5120x1440'='5120 × 1440'; '3440x1440'='3440 × 1440'; '2560x1440'='2560 × 1440'; '1920x1080'='1920 × 1080'; '1664x936'='1664 × 936'; '1280x720'='1280 × 720' } }
-    upscaler = @{ Name='Upscaler'; Choices=[ordered]@{ default='默认'; off='关闭'; dlss='NVIDIA DLSS'; fsr='AMD FSR'; dittosr='DittoSR' } }
-    upscaler_mode = @{ Name='ScaleMode'; Choices=[ordered]@{ default='默认'; native='原生'; 'ultra quality'='超高质量'; quality='质量'; balanced='平衡'; performance='性能'; 'ultra performance'='超高性能' } }
-    frame_generation = @{ Name='FrameGen'; Choices=[ordered]@{ default='默认'; off='关闭'; '2x'='2×'; '3x'='3×'; '4x'='4×'; '5x'='5×'; '6x'='6×' } }
-    frame_generator = @{ Name='Generator'; Choices=[ordered]@{ default='默认'; dlss='NVIDIA DLSS'; fsr='AMD FSR'; mvfg='MVFG'; ditto='DittoSR' } }
-    motion_blur = @{ Name='Blur'; Choices=[ordered]@{ default='默认'; off='关闭'; on='开启' } }
-    texture_detail = @{ Name='TextureDetail'; Choices=[ordered]@{ default='默认'; full='完整'; '1 level down'='降低一级'; '2 levels down'='降低两级' } }
-    texture_streaming_quality = @{ Name='TextureQuality'; Choices=[ordered]@{ default='默认'; low='低'; medium='中'; high='高'; ultra='极高' } }
-    hair_gpu_memory_budget = @{ Name='HairBudget'; Choices=[ordered]@{ default='默认'; low='低'; medium='中'; high='高'; ultra='极高' } }
-    nvapi_cvv = @{ Name='CpuVisibleVram'; Choices=[ordered]@{ default='默认'; off='关闭'; on='开启' } }
-    keep_graphics_pipelines = @{ Name='KeepPipelines'; Choices=[ordered]@{ default='默认（关闭）'; off='关闭'; on='开启' } }
-}
-$status = $window.FindName('Status')
-$saveButton = $window.FindName('Save')
-$playButton = $window.FindName('Play')
-$autoMode = $window.FindName('UseAuto')
-$saveExitButton = $window.FindName('SaveExit')
-if ([IO.File]::Exists($modeFile)) { $autoMode.IsChecked = [IO.File]::ReadAllText($modeFile).Trim() -ne 'manual' }
-$budgetBox = $window.FindName('StreamBudget')
-$frameRateBox = $window.FindName('BaseFrameRate')
-$vramPreset = $window.FindName('PresetVram')
-$ramPreset = $window.FindName('PresetRam')
-$hardwareLine = $window.FindName('DetectedHardware')
-$session = @{ Original = @{}; Loaded = $false; LaunchProcess = $null }
-$saveWatch = @{ Process = $null; Baseline = @{}; Candidate = $null; Started = [datetime]::MinValue; Deadline = [datetime]::MinValue }
-$saveTimer = [Windows.Threading.DispatcherTimer]::new()
-$saveTimer.Interval = [TimeSpan]::FromSeconds(1)
-$streamPresets = @{
-    6  = @{12=1500; 16=1700; 32=2000; 64=2000}
-    8  = @{12=2000; 16=2300; 32=2600; 64=2600}
-    12 = @{12=2300; 16=3000; 32=3500; 64=3500}
-    16 = @{12=2500; 16=3200; 32=3700; 64=3800}
-    24 = @{12=2600; 16=3300; 32=3800; 64=3900}
-    32 = @{12=2600; 16=3400; 32=3900; 64=3977}
-}
-
-function Get-IniValue($text, $key) {
-    $matches = [regex]::Matches($text, '(?mi)^[ \t]*' + [regex]::Escape($key) + '[ \t]*=[ \t]*([^;#\r\n]*)')
-    if ($matches.Count -eq 1) { return $matches[0].Groups[1].Value.Trim() }
-}
-
+$detectedGameHint = $null
 function Resolve-GameDirectory([string]$Candidate) {
     if ([string]::IsNullOrWhiteSpace($Candidate)) { return }
     try {
@@ -332,33 +100,349 @@ function Find-GameDirectory {
         $direct = Resolve-GameDirectory $candidate
         if ($direct) { return $direct }
     }
+    if ($detectedGameHint) { return $detectedGameHint }
     $nearby = @(Find-GamesUnder @($LarpRoot,$parent) 2 180 | Select-Object -Unique)
     if ($nearby.Count) { return $nearby }
     Find-GamesUnder @(Get-LibrarySearchRoots) 6 1400 | Select-Object -Unique
 }
 
-function Set-GameDirectory([string]$Directory) {
-    if ([IO.File]::Exists($gameFile) -and
-        ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim() -ceq $Directory) { return }
-    $temp = $gameFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+function Resolve-LarpInstallation([string]$Candidate) {
+    if ([string]::IsNullOrWhiteSpace($Candidate)) { return }
+    try {
+        $path = $Candidate.Trim().Trim('"')
+        if (-not [IO.Path]::IsPathRooted($path)) { return }
+        $folder = [IO.Path]::GetFullPath($path)
+        if (-not ([IO.File]::Exists((Join-Path $folder 'bin\launch.ps1')) -and
+                  [IO.File]::Exists((Join-Path $folder 'bin\larp.exe')) -and
+                  [IO.File]::Exists((Join-Path $folder 'bin\D3D12\D3D12Core.dll')))) { return }
+        $build = Join-Path $folder 'BUILD.txt'
+        if (-not [IO.File]::Exists($build)) { return }
+        $firstLine = [string](Get-Content -LiteralPath $build -TotalCount 1)
+        if ($firstLine -match '^LarpCity\s+v1\.3\.0(?:\s|$)' -and $firstLine -match '\bNVIDIA\b') { return $folder }
+    } catch [System.IO.IOException] { }
+      catch [System.UnauthorizedAccessException] { }
+      catch [System.ArgumentException] { }
+      catch [System.NotSupportedException] { }
+}
+
+function Find-LarpInstallationsUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
+    foreach ($entry in Get-SearchDirectories $Roots $Depth $Limit) { Resolve-LarpInstallation $entry.Path }
+}
+
+function Find-LarpInstallation([string]$GameHint) {
+    $nearby = @($LarpRoot,(Split-Path -Parent $LarpRoot))
+    if ($GameHint) { $nearby += @($GameHint,(Split-Path -Parent $GameHint)) }
+    $results = @(Find-LarpInstallationsUnder $nearby 2 240 | Select-Object -Unique)
+    if ($results.Count -eq 1) { return $results[0] }
+    if ($results.Count -gt 1) { return }
+    $results = @(Find-LarpInstallationsUnder @(Get-LibrarySearchRoots) 6 1400 | Select-Object -Unique)
+    if ($results.Count -eq 1) { return $results[0] }
+}
+
+$installedLarp = $null
+if (-not $explicitRoot -and [IO.File]::Exists($larpChoiceFile)) {
+    $installedLarp = Resolve-LarpInstallation ([string](Get-Content -LiteralPath $larpChoiceFile -TotalCount 1))
+}
+if (-not $installedLarp) { $installedLarp = Resolve-LarpInstallation $LarpRoot }
+if (-not $installedLarp) {
+    $gameHints = @(Find-GameDirectory)
+    if ($gameHints.Count -eq 1) { $detectedGameHint = $gameHints[0] }
+    $installedLarp = Find-LarpInstallation $detectedGameHint
+}
+if ($installedLarp) {
+    $LarpRoot = $installedLarp
+    $gameFile = Join-Path $LarpRoot 'game-dir.txt'
+}
+
+$settings = Join-Path $LarpRoot 'data\7952987A\settings.ini'
+$options = Join-Path $LarpRoot 'options.ini'
+$modeFile = Join-Path $LarpRoot 'launcher-mode.txt'
+$launch = Join-Path $LarpRoot 'bin\launch.ps1'
+$controls = Join-Path $LarpRoot 'controls.ini'
+$log = Join-Path $LarpRoot 'logs\play.log'
+$saveProfile = Join-Path $LarpRoot 'data\7952987A'
+$saves = Join-Path $saveProfile 'saves'
+$windowsPowerShell = Join-Path $PSHOME 'powershell.exe'
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+
+[xml]$layout = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LARP1.3.0懒人启动器" Width="916" Height="704" MinWidth="820" MinHeight="630"
+        Background="#171A1D" Foreground="#F2F0EB" FontFamily="Microsoft YaHei UI" WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#F2F0EB"/></Style>
+    <Style x:Key="Muted" TargetType="TextBlock"><Setter Property="Foreground" Value="#AEB7BB"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="Field" TargetType="StackPanel"><Setter Property="Margin" Value="0,0,16,17"/></Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Margin" Value="0,7,0,0"/><Setter Property="Height" Value="34"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="9,0"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#15201F"/>
+      <Setter Property="Background" Value="#EDF1ED"/><Setter Property="BorderBrush" Value="#96A69B"/>
+    </Style>
+    <Style x:Key="Action" TargetType="Button">
+      <Setter Property="Background" Value="#2C3335"/><Setter Property="Foreground" Value="#F2F0EB"/>
+      <Setter Property="BorderBrush" Value="#414E4E"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="14,8"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.82"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#FFFFFF"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.45"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#AEB7BB"/><Setter Property="FontSize" Value="13"/><Setter Property="Padding" Value="13,9"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+        <Border x:Name="Pill" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="7" Margin="0,0,4,0">
+          <ContentPresenter ContentSource="Header"/>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="#303B3B"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Pill" Property="Background" Value="#354743"/><Setter Property="Foreground" Value="#D3F9E7"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Background="#171A1D">
+    <Grid Margin="26,24,26,22">
+      <Grid.RowDefinitions><RowDefinition Height="127"/><RowDefinition Height="*"/><RowDefinition Height="59"/></Grid.RowDefinitions>
+      <Border Grid.Row="0" CornerRadius="13" BorderBrush="#45554F" BorderThickness="1" Margin="0,0,0,14">
+        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#263332"/><GradientStop Color="#25433D" Offset="1"/></LinearGradientBrush></Border.Background>
+        <Grid Margin="21,12"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="273"/></Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="LARP1.3.0懒人启动器" FontWeight="Bold" FontSize="27"/>
+            <TextBlock x:Name="Version" Text="Windows NVIDIA · Series S" Foreground="#B5D5CA" FontSize="13" Margin="0,7,0,0"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Button x:Name="SaveExit" Content="游戏存档并退出" Height="50" Margin="0,0,8,0" Style="{StaticResource Action}"/>
+            <Button x:Name="Play" Content="一键启动" Width="152" Height="50" FontWeight="Bold" FontSize="18"
+                    Style="{StaticResource Action}" Background="#A7E0C3" BorderBrush="#C0E9D4" Foreground="#142C23"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="276"/></Grid.ColumnDefinitions>
+        <Border Background="#202629" BorderBrush="#353E41" BorderThickness="1" CornerRadius="12" Margin="0,0,14,0" Padding="16,15,10,10">
+          <TabControl Background="Transparent" BorderThickness="0" Padding="0" Margin="0">
+            <TabItem Header="快速启动">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+              <StackPanel Margin="0,24,17,0">
+                <DockPanel Margin="0,0,0,14" LastChildFill="True">
+                  <Button DockPanel.Dock="Right" x:Name="ChooseGame" Content="选择…" Style="{StaticResource Action}" Margin="6,0,0,0"/>
+                  <Button DockPanel.Dock="Right" x:Name="DetectGame" Content="重新查找" Style="{StaticResource Action}" Margin="8,0,0,0"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="游戏本体" FontSize="15" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="GamePathStatus" Text="正在查找…" Foreground="#AEB7BB" FontSize="12"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,13" LastChildFill="True">
+                  <Button DockPanel.Dock="Right" x:Name="DownloadLarp" Content="一键部署" Style="{StaticResource Action}" Margin="6,0,0,0"/>
+                  <Button DockPanel.Dock="Right" x:Name="ChooseLarp" Content="选择 LARP…" Style="{StaticResource Action}" Margin="8,0,0,0"/>
+                  <TextBlock x:Name="LarpInstallStatus" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
+                </DockPanel>
+                <TextBlock Text="自动匹配画质" FontSize="24" FontWeight="Bold"/>
+                <TextBlock Text="按显卡和内存容量搭配画质与流送设置，直接进入游戏。" Style="{StaticResource Muted}" FontSize="14" Margin="0,7,0,17"/>
+                <CheckBox x:Name="UseAuto" IsChecked="True" Foreground="#D3F9E7" FontSize="14" Content="一键启动时使用自动搭配"/>
+                <TextBlock Text="想自行调整，可在「画面」或「内存与显存」里修改并保存。" Style="{StaticResource Muted}" Margin="18,9,0,0"/>
+                <Border Height="1" Background="#384446" Margin="0,17,0,12"/>
+                <TextBlock Text="游戏存档" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SaveStatus" Text="正在查找已有进度…" Style="{StaticResource Muted}" Margin="0,6,0,9"/>
+                <UniformGrid Columns="3">
+                  <Button x:Name="DetectSaves" Content="自动识别" Style="{StaticResource Action}" Margin="0,0,6,0"/>
+                  <Button x:Name="AutoImportSave" Content="自动导入" Style="{StaticResource Action}" Margin="0,0,6,0"/>
+                  <Button x:Name="ManualImportSave" Content="手动导入" Style="{StaticResource Action}"/>
+                </UniformGrid>
+                <TextBlock Text="F5 修改器    ·    F9 帧率    ·    F10 设置    ·    M 地图" Style="{StaticResource Muted}" Margin="0,14,0,0"/>
+              </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="画面">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="0,16,0,0">
+                  <TextBlock Text="常用画质设置" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,13"/>
+                  <UniformGrid Columns="2">
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="输出分辨率"/><ComboBox x:Name="Resolution"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="超分辨率"/><ComboBox x:Name="Upscaler"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="超分档位"/><ComboBox x:Name="ScaleMode"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="帧生成倍率"/><ComboBox x:Name="FrameGen"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="帧生成方式"/><ComboBox x:Name="Generator"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="动态模糊"/><ComboBox x:Name="Blur"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}">
+                      <TextBlock Text="基础帧率上限"/>
+                      <ComboBox x:Name="BaseFrameRate" AutomationProperties.Name="基础帧率上限">
+                        <ComboBoxItem Content="30 FPS（默认）" Tag="30"/><ComboBoxItem Content="40 FPS" Tag="40"/><ComboBoxItem Content="60 FPS" Tag="60"/>
+                      </ComboBox>
+                    </StackPanel>
+                  </UniformGrid>
+                  <TextBlock Text="基础帧率指游戏实际渲染的帧率。修改后下次启动生效。" Style="{StaticResource Muted}" Margin="0,0,15,7"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="内存与显存">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="0,16,0,0">
+                  <UniformGrid Columns="2">
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理细节"/><ComboBox x:Name="TextureDetail"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理流送质量"/><ComboBox x:Name="TextureQuality"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="头发显存预算"/><ComboBox x:Name="HairBudget"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="CPU 可见显存（NVAPI）"/><ComboBox x:Name="CpuVisibleVram"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="图形管线常驻系统内存"/><ComboBox x:Name="KeepPipelines"/></StackPanel>
+                    <StackPanel Style="{StaticResource Field}"><TextBlock Text="纹理和几何流送池（MB）"/>
+                      <DockPanel Margin="0,7,0,0">
+                        <Button x:Name="SaveBudget" DockPanel.Dock="Right" Content="保存" Style="{StaticResource Action}" Margin="6,0,0,0"/>
+                        <TextBox x:Name="StreamBudget" Height="34" VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.Name="流送池预算"/>
+                      </DockPanel>
+                    </StackPanel>
+                  </UniformGrid>
+                  <TextBlock Text="图形管线常驻建议用于至少 64 GB 内存的电脑。" Style="{StaticResource Muted}" Margin="0,0,16,8"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="文件与日志">
+              <StackPanel Margin="0,17,15,0">
+                <UniformGrid Columns="2">
+                  <Button x:Name="OpenRoot" Content="启动器目录" Style="{StaticResource Action}" Margin="0,0,7,8"/>
+                  <Button x:Name="OpenSaves" Content="存档目录" Style="{StaticResource Action}" Margin="0,0,0,8"/>
+                  <Button x:Name="OpenControls" Content="键鼠配置" Style="{StaticResource Action}" Margin="0,0,7,0"/>
+                  <Button x:Name="OpenLog" Content="最新游戏日志" Style="{StaticResource Action}"/>
+                  <Button x:Name="ApplyShaderCache" Content="套用着色器缓存" Style="{StaticResource Action}" Margin="0,8,7,0"/>
+                </UniformGrid>
+                <TextBlock x:Name="LastVram" Style="{StaticResource Muted}" Margin="0,18,0,0"/>
+                <TextBlock x:Name="LastWarmup" Style="{StaticResource Muted}" Margin="0,9,0,0"/>
+              </StackPanel>
+            </TabItem>
+          </TabControl>
+        </Border>
+        <Border Grid.Column="1" Background="#202629" BorderBrush="#353E41" BorderThickness="1" CornerRadius="12" Padding="17,15">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel>
+              <TextBlock Text="当前电脑" FontWeight="Bold" FontSize="19"/>
+              <TextBlock x:Name="DetectedHardware" Style="{StaticResource Muted}" Text="正在检测电脑配置…" Margin="0,8,0,13"/>
+              <TextBlock x:Name="Cap" Foreground="#A7E0C3" FontSize="12"/>
+              <Border Height="1" Background="#384446" Margin="0,15,0,13"/>
+              <TextBlock Text="硬件档位" FontSize="15" FontWeight="SemiBold"/>
+              <Grid Margin="0,9,0,10">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,5,0"><TextBlock Text="显存" Style="{StaticResource Muted}"/><ComboBox x:Name="PresetVram" AutomationProperties.Name="显存预设">
+                  <ComboBoxItem Content="6 GB" Tag="6"/><ComboBoxItem Content="8 GB" Tag="8"/><ComboBoxItem Content="12 GB" Tag="12"/>
+                  <ComboBoxItem Content="16 GB" Tag="16"/><ComboBoxItem Content="24 GB" Tag="24"/><ComboBoxItem Content="32 GB" Tag="32"/>
+                </ComboBox></StackPanel>
+                <StackPanel Grid.Column="1" Margin="5,0,0,0"><TextBlock Text="系统内存" Style="{StaticResource Muted}"/><ComboBox x:Name="PresetRam" AutomationProperties.Name="系统内存预设">
+                  <ComboBoxItem Content="12 GB" Tag="12"/><ComboBoxItem Content="16 GB" Tag="16"/><ComboBoxItem Content="32 GB" Tag="32"/><ComboBoxItem Content="64 GB" Tag="64"/>
+                </ComboBox></StackPanel>
+              </Grid>
+              <Button x:Name="ManualPreset" Content="填入所选档位" Style="{StaticResource Action}" Margin="0,0,0,7"/>
+              <Button x:Name="AutoPreset" Content="重新检测电脑" Style="{StaticResource Action}"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+      <Grid Grid.Row="2" Margin="0,12,0,0">
+        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+          <Button x:Name="Reload" Content="重新读取" Style="{StaticResource Action}" Margin="0,0,8,0"/>
+          <Button x:Name="Save" Content="保存手动设置" Style="{StaticResource Action}"/>
+        </StackPanel>
+        <TextBlock x:Name="Status" Margin="0,0,224,0" VerticalAlignment="Center" Style="{StaticResource Muted}"/>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>
+'@
+
+$reader = [Xml.XmlNodeReader]::new($layout)
+try { $window = [Windows.Markup.XamlReader]::Load($reader) } finally { $reader.Dispose() }
+$fields = [ordered]@{
+    resolution = @{ Name='Resolution'; Choices=[ordered]@{ default='默认'; '3840x2160'='3840 × 2160'; '5120x1440'='5120 × 1440'; '3440x1440'='3440 × 1440'; '2560x1440'='2560 × 1440'; '1920x1080'='1920 × 1080'; '1664x936'='1664 × 936'; '1280x720'='1280 × 720' } }
+    upscaler = @{ Name='Upscaler'; Choices=[ordered]@{ default='默认'; off='关闭'; dlss='NVIDIA DLSS'; fsr='AMD FSR'; dittosr='DittoSR' } }
+    upscaler_mode = @{ Name='ScaleMode'; Choices=[ordered]@{ default='默认'; native='原生'; 'ultra quality'='超高质量'; quality='质量'; balanced='平衡'; performance='性能'; 'ultra performance'='超高性能' } }
+    frame_generation = @{ Name='FrameGen'; Choices=[ordered]@{ default='默认'; off='关闭'; '2x'='2×'; '3x'='3×'; '4x'='4×'; '5x'='5×'; '6x'='6×' } }
+    frame_generator = @{ Name='Generator'; Choices=[ordered]@{ default='默认'; dlss='NVIDIA DLSS'; fsr='AMD FSR'; mvfg='MVFG'; ditto='DittoSR' } }
+    motion_blur = @{ Name='Blur'; Choices=[ordered]@{ default='默认'; off='关闭'; on='开启' } }
+    texture_detail = @{ Name='TextureDetail'; Choices=[ordered]@{ default='默认'; full='完整'; '1 level down'='降低一级'; '2 levels down'='降低两级' } }
+    texture_streaming_quality = @{ Name='TextureQuality'; Choices=[ordered]@{ default='默认'; low='低'; medium='中'; high='高'; ultra='极高' } }
+    hair_gpu_memory_budget = @{ Name='HairBudget'; Choices=[ordered]@{ default='默认'; low='低'; medium='中'; high='高'; ultra='极高' } }
+    nvapi_cvv = @{ Name='CpuVisibleVram'; Choices=[ordered]@{ default='默认'; off='关闭'; on='开启' } }
+    keep_graphics_pipelines = @{ Name='KeepPipelines'; Choices=[ordered]@{ default='默认（关闭）'; off='关闭'; on='开启' } }
+}
+$status = $window.FindName('Status')
+$saveButton = $window.FindName('Save')
+$playButton = $window.FindName('Play')
+$larpStatus = $window.FindName('LarpInstallStatus')
+if ($installedLarp) {
+    $larpStatus.Text = "LARP 环境：$((Split-Path -Leaf $installedLarp))"
+    $larpStatus.ToolTip = $installedLarp
+    $window.FindName('DownloadLarp').Visibility = 'Collapsed'
+} else {
+    $larpStatus.Text = '需要 LARP 1.3.0 运行环境。'
+    $playButton.IsEnabled = $false
+    foreach ($name in 'AutoImportSave','ManualImportSave','SaveExit') { $window.FindName($name).IsEnabled = $false }
+}
+$autoMode = $window.FindName('UseAuto')
+$saveExitButton = $window.FindName('SaveExit')
+if ([IO.File]::Exists($modeFile)) { $autoMode.IsChecked = [IO.File]::ReadAllText($modeFile).Trim() -ne 'manual' }
+$budgetBox = $window.FindName('StreamBudget')
+$frameRateBox = $window.FindName('BaseFrameRate')
+$vramPreset = $window.FindName('PresetVram')
+$ramPreset = $window.FindName('PresetRam')
+$hardwareLine = $window.FindName('DetectedHardware')
+$session = @{ Original = @{}; Loaded = $false; LaunchProcess = $null }
+$saveWatch = @{ Process = $null; Baseline = @{}; Candidate = $null; Started = [datetime]::MinValue; Deadline = [datetime]::MinValue }
+$saveTimer = [Windows.Threading.DispatcherTimer]::new()
+$saveTimer.Interval = [TimeSpan]::FromSeconds(1)
+$installTimer = [Windows.Threading.DispatcherTimer]::new()
+$installTimer.Interval = [TimeSpan]::FromSeconds(1)
+$setup = @{ Process=$null; Output=$null; Errors=$null }
+$shaderCopy = @{ Process=$null; Output=$null; Errors=$null }
+$shaderTimer = [Windows.Threading.DispatcherTimer]::new()
+$shaderTimer.Interval = [TimeSpan]::FromSeconds(1)
+$shaderButton = $window.FindName('ApplyShaderCache')
+$shaderButton.IsEnabled = [bool]$installedLarp
+$streamPresets = @{
+    6  = @{12=1500; 16=1700; 32=2000; 64=2000}
+    8  = @{12=2000; 16=2300; 32=2600; 64=2600}
+    12 = @{12=2300; 16=3000; 32=3500; 64=3500}
+    16 = @{12=2500; 16=3200; 32=3700; 64=3800}
+    24 = @{12=2600; 16=3300; 32=3800; 64=3900}
+    32 = @{12=2600; 16=3400; 32=3900; 64=3977}
+}
+
+function Get-IniValue($text, $key) {
+    $matches = [regex]::Matches($text, '(?mi)^[ \t]*' + [regex]::Escape($key) + '[ \t]*=[ \t]*([^;#\r\n]*)')
+    if ($matches.Count -eq 1) { return $matches[0].Groups[1].Value.Trim() }
+}
+
+function Write-DirectoryChoice([string]$File, [string]$Directory) {
+    if ([IO.File]::Exists($File) -and
+        ([string](Get-Content -LiteralPath $File -TotalCount 1)).Trim() -ceq $Directory) { return }
+    $temp = $File + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($temp, $Directory + [Environment]::NewLine, [Text.UTF8Encoding]::new($true))
-        if ([IO.File]::Exists($gameFile)) { [IO.File]::Replace($temp,$gameFile,"$gameFile.panel.bak") }
-        else { [IO.File]::Move($temp,$gameFile) }
+        if ([IO.File]::Exists($File)) { [IO.File]::Replace($temp,$File,"$File.panel.bak") }
+        else { [IO.File]::Move($temp,$File) }
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
+}
+
+function Set-GameDirectory([string]$Directory) {
+    Write-DirectoryChoice $gameFile $Directory
 }
 
 function Update-GameDirectory([switch]$ReadOnly) {
     $line = $window.FindName('GamePathStatus')
     $candidates = @(Find-GameDirectory)
     if ($candidates.Count -eq 1) {
+        $session.GameDirectory = $candidates[0]
         if (-not $ReadOnly) { Set-GameDirectory $candidates[0] }
         $line.Text = "已找到 · $(Split-Path -Leaf $candidates[0])"
         $line.ToolTip = $candidates[0]
         return $candidates[0]
     }
+    $session.GameDirectory = $null
     $line.ToolTip = $null
     $line.Text = if ($candidates.Count) { '找到多个游戏目录，请点「选择…」确认。' }
                  else { '暂未找到游戏，请点「选择…」定位。' }
@@ -573,7 +657,9 @@ function Get-SaveProfile([string]$ProfilePath, [string]$SaveDirectory) {
 
 function Find-SaveProfiles {
     $roots = @($LarpRoot, (Split-Path -Parent $LarpRoot))
-    if ([IO.File]::Exists($gameFile)) {
+    if ($session.GameDirectory) {
+        $roots += $session.GameDirectory
+    } elseif ([IO.File]::Exists($gameFile)) {
         $gameFolder = ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim()
         if ([IO.Directory]::Exists($gameFolder)) { $roots += $gameFolder }
     }
@@ -618,7 +704,7 @@ function Read-SaveStatus {
         $message = '常用位置未发现可识别的存档。有旧存档时可点「手动导入」选择文件夹。'
     }
     $window.FindName('SaveStatus').Text = $message
-    $window.FindName('AutoImportSave').IsEnabled = $others.Count -gt 0
+    $window.FindName('AutoImportSave').IsEnabled = $installedLarp -and $others.Count -gt 0
     return $others
 }
 
@@ -631,6 +717,104 @@ function Select-PanelFolder([string]$Description) {
         if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return }
         return $dialog.SelectedPath
     } finally { $dialog.Dispose() }
+}
+
+function Open-LarpPanel([string]$Target) {
+    if ($target -eq $installedLarp) { $status.Text = '已连接此 LARP 安装。'; return }
+    Assert-GameClosed
+    Write-DirectoryChoice $larpChoiceFile $target
+    $arguments = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $panelScript + '" -LarpRoot "' + $target + '"'
+    $start = [Diagnostics.ProcessStartInfo]::new($windowsPowerShell, $arguments)
+    $start.WorkingDirectory = $panelHome
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($start)
+    if (-not $process) { throw '启动面板没有重新打开。' }
+    $process.Dispose()
+    $window.Close()
+}
+
+function Select-LarpInstallation {
+    $folder = Select-PanelFolder '选择官方 FULL 包解压后的 Larp 文件夹'
+    if (-not $folder) { return }
+    $target = Resolve-LarpInstallation $folder
+    if (-not $target) { $target = Resolve-LarpInstallation (Join-Path $folder 'Larp') }
+    if (-not $target) { throw '未找到完整的 LARP 1.3.0 Windows NVIDIA 安装。请选择官方 FULL 包解压后的 Larp 文件夹。' }
+    Open-LarpPanel $target
+}
+
+function Start-LarpSetup {
+    if ($setup.Process) { return }
+    $installer = Join-Path $PSScriptRoot 'setup-larp.ps1'
+    if (-not [IO.File]::Exists($installer)) { throw '缺少部署脚本，请完整解压新版懒人包。' }
+    Assert-GameClosed
+    $setup.Output = Join-Path $panelHome 'larp-setup.log'
+    $setup.Errors = Join-Path $panelHome 'larp-setup-error.log'
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $installer + '"'
+    $setup.Process = Start-Process -FilePath $windowsPowerShell -ArgumentList $arguments -WorkingDirectory $panelHome -WindowStyle Hidden -PassThru -RedirectStandardOutput $setup.Output -RedirectStandardError $setup.Errors
+    if (-not $setup.Process) { throw '无法启动 LARP 部署。' }
+    $window.FindName('DownloadLarp').IsEnabled = $false
+    $window.FindName('ChooseLarp').IsEnabled = $false
+    $status.Text = '正在准备安装 LARP，请稍候…'
+    $installTimer.Start()
+}
+
+function Start-ShaderCopy {
+    if ($shaderCopy.Process) { return }
+    Assert-GameClosed
+    $folder = Select-PanelFolder '选择以前用过的 LARP 1.3.0 Windows NVIDIA 安装目录'
+    if (-not $folder) { return }
+    $source = Resolve-LarpInstallation $folder
+    if (-not $source) { $source = Resolve-LarpInstallation (Join-Path $folder 'Larp') }
+    if (-not $source) { throw '请选择包含相同版本 LARP 和着色器缓存的目录。' }
+    if ($source -eq $installedLarp) { $status.Text = '当前 LARP 已在使用这份缓存，可以直接启动。'; return }
+    $worker = Join-Path $PSScriptRoot 'cache-larp.ps1'
+    if (-not [IO.File]::Exists($worker)) { throw '请完整解压懒人包，以使用缓存套用功能。' }
+    $shaderCopy.Output = Join-Path $panelHome 'larp-cache-copy.log'
+    $shaderCopy.Errors = Join-Path $panelHome 'larp-cache-copy-error.log'
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "'+$worker+'" -Source "'+$source+'" -Destination "'+$installedLarp+'"'
+    $shaderCopy.Process = Start-Process -FilePath $windowsPowerShell -ArgumentList $arguments -WorkingDirectory $panelHome -WindowStyle Hidden -PassThru -RedirectStandardOutput $shaderCopy.Output -RedirectStandardError $shaderCopy.Errors
+    $shaderButton.IsEnabled = $false
+    $playButton.IsEnabled = $false
+    $status.Text = '正在补齐同版着色器缓存…'
+    $shaderTimer.Start()
+}
+
+function Update-ShaderCopy {
+    if (-not $shaderCopy.Process.HasExited) { return }
+    $shaderTimer.Stop()
+    $code = $shaderCopy.Process.ExitCode
+    $shaderCopy.Process.Dispose()
+    $shaderCopy.Process = $null
+    $shaderButton.IsEnabled = $true
+    $playButton.IsEnabled = $true
+    if ($code -eq 0) {
+        $status.Text = Get-Content -LiteralPath $shaderCopy.Output -Encoding UTF8 -Tail 1
+    } else {
+        $status.Text = '未完成缓存套用。请确认两份 LARP 均为同版且游戏已退出。详情见 larp-cache-copy-error.log。'
+    }
+}
+
+function Update-LarpSetup {
+    if ([IO.File]::Exists($setup.Output)) {
+        $progress = Get-Content -LiteralPath $setup.Output -Encoding UTF8 -Tail 1
+        if ($progress) { $status.Text = $progress }
+    }
+    if (-not $setup.Process.HasExited) { return }
+    $installTimer.Stop()
+    $code = $setup.Process.ExitCode
+    $setup.Process.Dispose()
+    $setup.Process = $null
+    $window.FindName('DownloadLarp').IsEnabled = $true
+    $window.FindName('ChooseLarp').IsEnabled = $true
+    $target = Resolve-LarpInstallation (Join-Path $panelHome 'Larp')
+    if ($code -ne 0 -or -not $target) {
+        $status.Text = '部署失败。请重试，或通过「选择 LARP…」连接已有安装。详情见 larp-setup-error.log。'
+        return
+    }
+    $game = @(Find-GameDirectory)
+    if ($game.Count -eq 1) { Write-DirectoryChoice (Join-Path $target 'game-dir.txt') $game[0] }
+    Open-LarpPanel $target
 }
 
 function Select-SaveProfile {
@@ -852,9 +1036,14 @@ $window.FindName('OpenRoot').Add_Click({ Invoke-PanelAction { Open-PanelPath $La
 $window.FindName('OpenSaves').Add_Click({ Invoke-PanelAction { Open-PanelPath $saves '存档目录' } })
 $window.FindName('OpenControls').Add_Click({ Invoke-PanelAction { Start-Process notepad.exe -ArgumentList ('"' + $controls + '"') } })
 $window.FindName('OpenLog').Add_Click({ Invoke-PanelAction { Open-PanelPath $log '游戏日志' } })
+$shaderButton.Add_Click({ Invoke-PanelAction { Start-ShaderCopy } })
+$shaderTimer.Add_Tick({ Invoke-PanelAction { Update-ShaderCopy } })
 $window.FindName('Reload').Add_Click({ Invoke-PanelAction { [void](Update-GameDirectory); [void](Read-SaveStatus); Read-PictureSettings; Read-ResourceSummary } })
 $window.FindName('DetectGame').Add_Click({ Invoke-PanelAction { [void](Update-GameDirectory); [void](Read-SaveStatus) } })
 $window.FindName('ChooseGame').Add_Click({ Invoke-PanelAction { Select-GameDirectory } })
+$window.FindName('ChooseLarp').Add_Click({ Invoke-PanelAction { Select-LarpInstallation } })
+$window.FindName('DownloadLarp').Add_Click({ Invoke-PanelAction { Start-LarpSetup } })
+$installTimer.Add_Tick({ Invoke-PanelAction { Update-LarpSetup } })
 $window.FindName('DetectSaves').Add_Click({ Invoke-PanelAction { [void](Read-SaveStatus) } })
 $window.FindName('AutoImportSave').Add_Click({ Invoke-PanelAction {
     $latest = Read-SaveStatus | Select-Object -First 1
@@ -882,7 +1071,7 @@ $saveExitButton.Add_Click({ Invoke-PanelAction { Start-GameSaveWatch } })
 $saveTimer.Add_Tick({
     try { Test-GameSaveProgress } catch { Reset-SaveWatch; $status.Text = $_.Exception.Message }
 })
-$window.Add_Closed({ $saveTimer.Stop() })
+$window.Add_Closed({ $saveTimer.Stop(); $installTimer.Stop(); $shaderTimer.Stop() })
 $playButton.Add_Click({ Invoke-PanelAction {
     if ($session.LaunchProcess -and -not $session.LaunchProcess.HasExited) { throw 'LARP 已经在启动或运行。' }
     Assert-GameClosed
@@ -918,12 +1107,13 @@ if (Test-Path -LiteralPath $buildFile) {
     if ($build -match 'v([0-9]+(?:\.[0-9]+){2}(?:-[a-z]+\.[0-9]+)?)') { $window.FindName('Version').Text = "v$($Matches[1])  ·  Windows NVIDIA  ·  Series S" }
 }
 if ($Check) {
+    Write-Output "larp_root=$installedLarp"
     $detected = Update-GameDirectory -ReadOnly
     Write-Output "game_dir=$detected"
     [void](Read-SaveStatus)
     Write-Output $window.FindName('SaveStatus').Text
-    Read-PictureSettings
-    Read-ResourceSummary
+    if ($installedLarp -and [IO.File]::Exists($settings)) { Read-PictureSettings }
+    if ($installedLarp -and [IO.File]::Exists($options)) { Read-ResourceSummary }
     Read-HardwareMatch
     foreach ($key in $fields.Keys) { Write-Output "$key=$($session.Original[$key])" }
     Write-Output "stream_budget=$($session.StreamBudget)"
@@ -944,10 +1134,15 @@ if ($Check) {
     }
     return
 }
-Invoke-PanelAction { Read-ResourceSummary; if ([IO.File]::Exists($settings)) { Read-PictureSettings } }
+if ($installedLarp) {
+    Invoke-PanelAction { Read-ResourceSummary; if ([IO.File]::Exists($settings)) { Read-PictureSettings } }
+}
 $window.Add_ContentRendered({
     if ($session.DetectionStarted) { return }
     $session.DetectionStarted = $true
+    if ($installedLarp -and $installedLarp -ne $panelHome) {
+        Invoke-PanelAction { Write-DirectoryChoice $larpChoiceFile $installedLarp }
+    }
     Invoke-PanelAction { [void](Update-GameDirectory) }
     Invoke-PanelAction { [void](Read-SaveStatus) }
     try { Read-HardwareMatch } catch { $hardwareLine.Text = $_.Exception.Message }
