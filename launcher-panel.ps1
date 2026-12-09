@@ -3,6 +3,9 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 if (-not $LarpRoot) { $LarpRoot = Split-Path -Parent $PSScriptRoot }
+$LarpRoot = [IO.Path]::GetFullPath($LarpRoot)
+$gameFile = Join-Path $LarpRoot 'game-dir.txt'
+$gameExeName = 'game_scarlett_master.exe'
 $settings = Join-Path $LarpRoot 'data\7952987A\settings.ini'
 $options = Join-Path $LarpRoot 'options.ini'
 $modeFile = Join-Path $LarpRoot 'launcher-mode.txt'
@@ -79,6 +82,15 @@ $utf8 = [Text.UTF8Encoding]::new($false, $true)
             <TabItem Header="快速启动">
               <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
               <StackPanel Margin="0,24,17,0">
+                <DockPanel Margin="0,0,0,14" LastChildFill="True">
+                  <Button DockPanel.Dock="Right" x:Name="ChooseGame" Content="选择…" Style="{StaticResource Action}" Margin="6,0,0,0"/>
+                  <Button DockPanel.Dock="Right" x:Name="DetectGame" Content="重新查找" Style="{StaticResource Action}" Margin="8,0,0,0"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="游戏本体" FontSize="15" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="GamePathStatus" Text="正在查找…" Foreground="#AEB7BB" FontSize="12"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </DockPanel>
                 <TextBlock Text="自动匹配画质" FontSize="24" FontWeight="Bold"/>
                 <TextBlock Text="按显卡和内存容量搭配画质与流送设置，直接进入游戏。" Style="{StaticResource Muted}" FontSize="14" Margin="0,7,0,17"/>
                 <CheckBox x:Name="UseAuto" IsChecked="True" Foreground="#D3F9E7" FontSize="14" Content="一键启动时使用自动搭配"/>
@@ -229,6 +241,124 @@ $streamPresets = @{
 function Get-IniValue($text, $key) {
     $matches = [regex]::Matches($text, '(?mi)^[ \t]*' + [regex]::Escape($key) + '[ \t]*=[ \t]*([^;#\r\n]*)')
     if ($matches.Count -eq 1) { return $matches[0].Groups[1].Value.Trim() }
+}
+
+function Resolve-GameDirectory([string]$Candidate) {
+    if ([string]::IsNullOrWhiteSpace($Candidate)) { return }
+    try {
+        $path = $Candidate.Trim().Trim('"')
+        if (-not [IO.Path]::IsPathRooted($path)) { return }
+        $folder = [IO.Path]::GetFullPath($path)
+        $exe = New-Object IO.FileInfo (Join-Path $folder $gameExeName)
+        if ($exe.Exists -and $exe.Length -gt 0) { return $exe.Directory.FullName }
+    } catch [System.IO.IOException] { }
+      catch [System.UnauthorizedAccessException] { }
+      catch [System.ArgumentException] { }
+      catch [System.NotSupportedException] { }
+}
+
+function Find-GamesUnder([string[]]$Roots, [int]$Depth, [int]$Limit) {
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $queue = [Collections.Generic.Queue[object]]::new()
+    foreach ($root in $Roots) {
+        if ($root -and [IO.Directory]::Exists($root) -and $seen.Add($root)) {
+            $queue.Enqueue(@{ Path=$root; Depth=0 })
+        }
+    }
+    $found = @()
+    $foundDepth = $Depth
+    for ($checked = 0; $queue.Count -and $checked -lt $Limit; $checked++) {
+        $entry = $queue.Dequeue()
+        if ($entry.Depth -gt $foundDepth) { break }
+        $match = Resolve-GameDirectory $entry.Path
+        if ($match) {
+            $found += $match
+            $foundDepth = $entry.Depth
+        }
+        if ($entry.Depth -ge $foundDepth) { continue }
+        foreach ($child in Get-ChildItem -LiteralPath $entry.Path -Directory -ErrorAction SilentlyContinue) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($child.Name -in 'cache','shaders','pipelines','logs','mods','.git','node_modules') { continue }
+            if ($seen.Add($child.FullName)) {
+                $queue.Enqueue(@{ Path=$child.FullName; Depth=($entry.Depth+1) })
+            }
+        }
+    }
+    return $found
+}
+
+function Get-GameSearchRoots {
+    [Environment]::GetFolderPath('DesktopDirectory')
+    [Environment]::GetFolderPath('MyDocuments')
+    Join-Path $env:USERPROFILE 'Downloads'
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne [IO.DriveType]::Fixed -or -not $drive.IsReady) { continue }
+        $root = $drive.RootDirectory.FullName
+        $direct = Resolve-GameDirectory $root
+        if ($direct) { $direct }
+        foreach ($folder in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+            if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($folder.Name -match '(?i)xbox|gta[ _.-]*(6|vi)|rockstar|americas|games?|downloads?|游戏|下载') {
+                $folder.FullName
+            }
+        }
+    }
+}
+
+function Find-GameDirectory {
+    if ([IO.File]::Exists($gameFile)) {
+        $saved = Resolve-GameDirectory ([string](Get-Content -LiteralPath $gameFile -TotalCount 1))
+        if ($saved) { return $saved }
+    }
+    $parent = Split-Path -Parent $LarpRoot
+    foreach ($candidate in $LarpRoot,$parent) {
+        $direct = Resolve-GameDirectory $candidate
+        if ($direct) { return $direct }
+    }
+    $nearby = @(Find-GamesUnder @($LarpRoot,$parent) 2 180 | Select-Object -Unique)
+    if ($nearby.Count) { return $nearby }
+    Find-GamesUnder @(Get-GameSearchRoots) 5 850 | Select-Object -Unique
+}
+
+function Set-GameDirectory([string]$Directory) {
+    if ([IO.File]::Exists($gameFile) -and
+        ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim() -ceq $Directory) { return }
+    $temp = $gameFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temp, $Directory + [Environment]::NewLine, [Text.UTF8Encoding]::new($true))
+        if ([IO.File]::Exists($gameFile)) { [IO.File]::Replace($temp,$gameFile,"$gameFile.panel.bak") }
+        else { [IO.File]::Move($temp,$gameFile) }
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+function Update-GameDirectory([switch]$ReadOnly) {
+    $line = $window.FindName('GamePathStatus')
+    $candidates = @(Find-GameDirectory)
+    if ($candidates.Count -eq 1) {
+        if (-not $ReadOnly) { Set-GameDirectory $candidates[0] }
+        $line.Text = "已找到 · $(Split-Path -Leaf $candidates[0])"
+        $line.ToolTip = $candidates[0]
+        return $candidates[0]
+    }
+    $line.ToolTip = $null
+    $line.Text = if ($candidates.Count) { '找到多个游戏目录，请点「选择…」确认。' }
+                 else { '暂未找到游戏，请点「选择…」定位。' }
+}
+
+function Select-GameDirectory {
+    $dialog = [Microsoft.Win32.OpenFileDialog]::new()
+    $dialog.Title = '选择游戏本体 game_scarlett_master.exe'
+    $dialog.Filter = '游戏启动文件 (game_scarlett_master.exe)|game_scarlett_master.exe'
+    $dialog.FileName = $gameExeName
+    if ($dialog.ShowDialog($window) -ne $true) { return }
+    if ([IO.Path]::GetFileName($dialog.FileName) -ine $gameExeName) { throw "请选择 $gameExeName。" }
+    $directory = Resolve-GameDirectory ([IO.Path]::GetDirectoryName($dialog.FileName))
+    if (-not $directory) { throw "找不到有效的 $gameExeName。" }
+    Set-GameDirectory $directory
+    [void](Update-GameDirectory)
+    [void](Read-SaveStatus)
 }
 
 function Read-PictureSettings {
@@ -425,7 +555,6 @@ function Get-SaveProfile([string]$ProfilePath) {
 
 function Find-SaveProfiles {
     $roots = @($LarpRoot, (Split-Path -Parent $LarpRoot))
-    $gameFile = Join-Path $LarpRoot 'game-dir.txt'
     if ([IO.File]::Exists($gameFile)) {
         $gameFolder = ([string](Get-Content -LiteralPath $gameFile -TotalCount 1)).Trim()
         if ([IO.Directory]::Exists($gameFolder)) { $roots += $gameFolder }
@@ -696,7 +825,9 @@ $window.FindName('OpenRoot').Add_Click({ Invoke-PanelAction { Open-PanelPath $La
 $window.FindName('OpenSaves').Add_Click({ Invoke-PanelAction { Open-PanelPath $saves '存档目录' } })
 $window.FindName('OpenControls').Add_Click({ Invoke-PanelAction { Start-Process notepad.exe -ArgumentList ('"' + $controls + '"') } })
 $window.FindName('OpenLog').Add_Click({ Invoke-PanelAction { Open-PanelPath $log '游戏日志' } })
-$window.FindName('Reload').Add_Click({ Invoke-PanelAction { [void](Read-SaveStatus); Read-PictureSettings; Read-ResourceSummary } })
+$window.FindName('Reload').Add_Click({ Invoke-PanelAction { [void](Update-GameDirectory); [void](Read-SaveStatus); Read-PictureSettings; Read-ResourceSummary } })
+$window.FindName('DetectGame').Add_Click({ Invoke-PanelAction { [void](Update-GameDirectory); [void](Read-SaveStatus) } })
+$window.FindName('ChooseGame').Add_Click({ Invoke-PanelAction { Select-GameDirectory } })
 $window.FindName('DetectSaves').Add_Click({ Invoke-PanelAction { [void](Read-SaveStatus) } })
 $window.FindName('AutoImportSave').Add_Click({ Invoke-PanelAction {
     $latest = Read-SaveStatus | Select-Object -First 1
@@ -728,14 +859,19 @@ $window.Add_Closed({ $saveTimer.Stop() })
 $playButton.Add_Click({ Invoke-PanelAction {
     if ($session.LaunchProcess -and -not $session.LaunchProcess.HasExited) { throw 'LARP 已经在启动或运行。' }
     Assert-GameClosed
+    if (-not (Update-GameDirectory)) { throw '请先选定游戏本体，再点击一键启动。' }
+    if (-not ([IO.File]::Exists($launch) -and [IO.File]::Exists((Join-Path $LarpRoot 'bin\larp.exe')))) {
+        throw '找不到 LARP 启动程序。请把懒人启动器解压到 LARP 安装目录。'
+    }
     $automatic = [bool]$autoMode.IsChecked
     $applied = $false
-    if ($automatic -and $session.HardwareTier) {
+    if (-not $session.Loaded -and [IO.File]::Exists($settings)) { Read-PictureSettings }
+    if ($automatic -and $session.Loaded -and $session.HardwareTier) {
         Apply-HardwarePreset $session.HardwareTier.Vram $session.HardwareTier.Ram
         $applied = $true
     }
-    [void](Save-LaunchOptions)
-    [void](Save-PictureSettings)
+    if ([IO.File]::Exists($options)) { [void](Save-LaunchOptions) }
+    if ($session.Loaded) { [void](Save-PictureSettings) }
     Save-PanelMode $automatic
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $launch + '" -SeriesS'
     $start = [Diagnostics.ProcessStartInfo]::new($windowsPowerShell, $arguments)
@@ -743,7 +879,8 @@ $playButton.Add_Click({ Invoke-PanelAction {
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $session.LaunchProcess = [Diagnostics.Process]::Start($start)
-    if ($applied) { $status.Text = '已按本机硬件自动匹配并启动游戏。' }
+    if (-not $session.Loaded) { $status.Text = '已启动游戏。首次生成设置后，可在面板调整画质。' }
+    elseif ($applied) { $status.Text = '已按本机硬件自动匹配并启动游戏。' }
     elseif ($automatic) { $status.Text = '硬件匹配暂不可用，已使用当前配置启动。' }
     else { $status.Text = '已使用手动设置启动游戏。' }
 } })
@@ -754,6 +891,8 @@ if (Test-Path -LiteralPath $buildFile) {
     if ($build -match 'v([0-9]+(?:\.[0-9]+){2}(?:-[a-z]+\.[0-9]+)?)') { $window.FindName('Version').Text = "v$($Matches[1])  ·  Windows NVIDIA  ·  Series S" }
 }
 if ($Check) {
+    $detected = Update-GameDirectory -ReadOnly
+    Write-Output "game_dir=$detected"
     [void](Read-SaveStatus)
     Write-Output $window.FindName('SaveStatus').Text
     Read-PictureSettings
@@ -778,10 +917,11 @@ if ($Check) {
     }
     return
 }
-Invoke-PanelAction { Read-PictureSettings; Read-ResourceSummary }
+Invoke-PanelAction { Read-ResourceSummary; if ([IO.File]::Exists($settings)) { Read-PictureSettings } }
 $window.Add_ContentRendered({
     if ($session.DetectionStarted) { return }
     $session.DetectionStarted = $true
+    Invoke-PanelAction { [void](Update-GameDirectory) }
     Invoke-PanelAction { [void](Read-SaveStatus) }
     try { Read-HardwareMatch } catch { $hardwareLine.Text = $_.Exception.Message }
 })
